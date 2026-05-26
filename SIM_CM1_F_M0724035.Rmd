@@ -1,0 +1,393 @@
+---
+title: "Analisis Keterlambatan Pengembalian Film Model Bisnis Sakila dengan Regresi Logistik"
+author: "Jeosyura Abiyyi Priyanto - M0724035"
+date: "26 Mei 2026"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+---
+
+<style>
+body {
+    font-family: 'Helvetica Neue', Arial, sans-serif;
+    color: #2c3e50;
+    background-color: #f9f9f9;
+}
+
+p {
+    text-align: justify;
+}
+
+h2 {
+    color: #2980b9;
+    border-bottom: 2px solid #3498db;
+    padding-bottom: 5px;
+    margin-top: 30px;
+}
+
+h3 {
+    color: #2c3e50;
+    font-size: 1.25em;
+    border-left: 4px solid #3498db;
+    padding-left: 10px;
+    margin-top: 20px;
+    font-weight: 600;
+}
+</style>
+
+```{r loadlibrary, message=FALSE, warning=FALSE,include=FALSE}
+# Memuat paket yang diperlukan untuk koneksi database dan visualisasi
+library(DBI)
+library(ggplot2)
+library(scales)
+library(tidyverse)
+library(lubridate)
+```
+
+```{r koneksi SQL, message=FALSE, warning=FALSE, include=FALSE}
+
+con <- DBI::dbConnect(odbc::odbc(),
+Driver = "MySQL ODBC 8.0 ANSI Driver",
+Server = "127.0.0.1",
+Database = "sakila",
+UID = "root",
+PWD = "Akujeosyura7", #sesuaikan dg password masing-masing
+Port = 3306)
+```
+<h2>
+BAB 1: PENDAHULUAN
+</h2>
+<h3>
+1.1 Latar Belakang
+</h3>
+<p>
+Di era transformasi digital, data telah bergeser dari sekadar catatan historis menjadi aset strategis yang mendasari pengambilan keputusan bisnis (data-driven decision making). Dalam industri retail dan penyewaan media hiburan, seperti model bisnis penyewaan DVD pada database Sakila, efisiensi operasional sangat bergantung pada kelancaran perputaran inventaris (inventory turnover). Sistem Informasi Manajemen (SIM) di perusahaan retail modern dituntut tidak hanya mampu merekam transaksi secara pasif, tetapi juga mengekstrak pola perilaku pelanggan guna meminimalkan risiko kerugian operasional.  Salah satu tantangan terbesar dalam bisnis penyewaan adalah ketidakdisiplinan pelanggan dalam mengembalikan barang sewaan tepat waktu. Kasus keterlambatan dapat menimbulkan efek domino negatif bagi perusahaan bisnis persewaan sehingga dibutuhkan landasan objektif untuk menyusun strategi preventif (seperti sistem pengingat otomatis atau penyesuaian tarif denda) daripada sekadar memberikan sanksi reaktif.
+</p>
+
+<p>
+Melalui database Sakila,dapat diakses ke berbagai dimensi data, mulai dari karakteristik fisik film (durasi, biaya penggantian, kategori rating usia), operasional gerai (store ID), hingga profil keaktifan pelanggan. Namun, tumpukan data mentah di dalam database MySQL tidak akan memberikan dampak kebijakan tanpa adanya pemodelan analitis.  Perlu adanya pendekatan model seperti Regresi Logistik untuk menguji fenomena ini dimana variabel respon yang diamati bersifat kategorik dikotomis, yaitu apakah pelanggan "Terlambat" (1) atau "Tepat Waktu" (0). Dengan menerapkan seleksi fitur berbasis Stepwise Akaike Information Criterion (AIC), penelitian ini bertujuan membuang faktor-faktor yang tidak relevan dan mempertahankan prediktor yang benar-benar esensial.
+</p>
+
+<h3>
+1.2 Tujuan Analisis
+</h3>
+Berdasarkan permasalahan sebelumnya, dilakukan analisis untuk beberapa tujuan yaitu:
+<ol>
+  <li>Menguji dan mengeliminasi variabel prediktor yang tidak memiliki pengaruh signifikan secara statistik terhadap keterlambatan pengembalian DVD.</li>
+  <li>Mengestimasi model regresi logistik terbaik untuk mengetahui karakteristik film atau pelanggan mana yang paling memicu risiko keterlambatan.</li>
+  <li>Mengevaluasi performa akurasi model serta memberikan rekomendasi manajerial berbasis data untuk pengembangan fitur pengingat pada Sistem Informasi Manajemen Sakila.</li>
+</ol>
+
+<h2>
+BAB 2: METODE ANALISIS
+</h2>
+<h3>
+2.1 Regresi Logistik Biner
+</h3>
+<p>
+Regresi logistik biner digunakan ketika variabel dependen ($Y$) bersifat kategorik dikotomi (dua kategori), yang dalam penelitian ini adalah status pengembalian film: Terlambat ($Y=1$) atau Tepat Waktu ($Y=0$). Berbeda dengan regresi linear standar, regresi logistik menggunakan fungsi transformasi Logit untuk memetakan nilai probabilitas kejadian ($p$) yang dibatasi antara rentang 0 hingga 1. Persamaan matematis umum untuk regresi logistik dengan $k$ variabel prediktor adalah sebagai berikut:
+</p>
+$$\log\left(\frac{p}{1-p}\right) = \beta_0 + \beta_1 X_1 + \beta_2 X_2 + \dots + \beta_k X_k$$
+<p>
+Di mana:
+<ul>
+<li>$p$: Probabilitas pelanggan terlambat mengembalikan film ($P(Y=1)$).</li>
+<li>$\frac{p}{1-p}$: Nilai Odds (perbandingan probabilitas sukses dengan probabilitas gagal).</li>
+<li>$\beta_0$: Konstanta atau Intercept.</li>
+<li>$\beta_1, \dots, \beta_k$: Koefisien regresi untuk masing-masing variabel prediktor.</li>
+<li>$X_1, \dots, X_k$: Variabel prediktor (karakteristik film, toko, dan pelanggan).</li>
+</ul>
+<h3>
+2.2 Seleksi Variabel dengan Stepwise AIC
+</h3>
+<p>
+Untuk mendapatkan model terbaik yang efektif dan efisien (parsimonious model), dilakukan seleksi variabel prediktor menggunakan metode Stepwise Selection berbasis nilai Akaike Information Criterion (AIC).AIC mengukur keseimbangan antara kebaikan suai model (goodness of fit) dengan kompleksitas jumlah variabel yang digunakan. Rumus AIC dinyatakan sebagai:
+</p>
+$$\text{AIC} = 2k - 2\ln(\hat{L})$$
+<ul>
+Di mana:
+<li>$k$ adalah jumlah parameter.</li>
+<li>$\hat{L}$ adalah nilai maksimum fungsi likelihood. </li>
+</ul>
+
+<p>
+Algoritma Stepwise akan mengevaluasi penambahan atau pengurangan variabel secara iteratif, lalu memilih model akhir yang menghasilkan nilai AIC paling minimum.</p>
+
+<h3>
+2.3 Uji Asumsi Multikolinearitas (VIF / GVIF)
+</h3>
+<p>
+Salah satu asumsi penting dalam model regresi adalah tidak adanya multikolinearitas, yaitu kondisi hubungan linear yang kuat antar sesama variabel independen. Adanya multikolinearitas dapat menyebabkan standar error koefisien menjadi bias dan tidak stabil.Pengujian dilakukan menggunakan indikator Variance Inflation Factor (VIF). Mengingat model ini melibatkan variabel kategorik skala polikotomus (rating), maka formula dikembangkan menjadi Generalized Variance Inflation Factor (GVIF). Batas kritis yang digunakan untuk menyatakan model bebas dari multikolinearitas adalah nilai VIF < 5 atau nilainya mendekati 1.
+</p>
+
+<h3>
+2.4 Evaluasi Performa Model (Kurva ROC dan AUC)
+</h3>
+<p>
+Akurasi dan kemampuan klasifikasi model logistik dievaluasi menggunakan kurva Receiver Operating Characteristic (ROC). Kurva ROC memetakan nilai Sensitivity (tingkat keakuratan memprediksi pelanggan yang aktualnya terlambat) pada sumbu Y, melawan $1 - \text{Specificity}$ (tingkat kesalahan memprediksi pelanggan yang aktualnya tepat waktu) pada sumbu X untuk berbagai titik potong (cutoff).Kinerja model secara keseluruhan dirangkum melalui nilai Area Under Curve (AUC). Rentang nilai AUC berada di antara 0.5 hingga 1.0, dengan interpretasi:$\text{AUC} = 0.5$: Model tidak memiliki kemampuan diskriminasi (setara tebakan acak).
+</p>
+
+<ul>
+<li>$0.5 < \text{AUC} \le 0.7$: Performa model lemah/poor classification.</li>
+<li>$0.7 < \text{AUC} \le 0.9$: Performa model baik/good classification.</li>
+<li>$\text{AUC} > 0.9$: Performa model sangat baik/excellent classification.</li>
+</ul>
+
+<h2>
+BAB 3: HASIL DAN PEMBAHASAN
+</h2>
+<h3>
+3.1 Deskripsi Data
+</h3>
+<p>
+Dataset yang digunakan dalam analisis ini adalah Sakila Sample Database, sebuah skema database relasional resmi yang disediakan oleh MySQL. Dataset ini menyimulasikan struktur operasional bisnis penyewaan DVD (film) era 1980-an yang mencakup manajemen inventaris, data pelanggan, lokasi gerai toko, hingga histori transaksi peminjaman.
+
+Untuk melakukan analisis pemodelan faktor keterlambatan pengembalian film, dilakukan proses ekstraksi data (Data Extraction) dari server MySQL lokal dan penggabungan (Join) terhadap 4 tabel utama, yaitu:
+
+- rental: Menyimpan data transaksi peminjaman, mencakup tanggal pinjam (rental_date), tanggal kembali (return_date), dan identitas pelanggan.
+- inventory: Tabel jembatan yang menghubungkan transaksi peminjaman dengan stok fisik film di toko tertentu (store_id).
+- film: Menyimpan karakteristik fisik dari setiap judul film, seperti harga sewa, biaya penggantian, durasi, dan rating usia.
+- customer: Menyimpan profil pelanggan, termasuk status keaktifan mereka (active).
+
+Berikut adalah rincian struktur dan definisi operasional variabel yang digunakan untuk dilakukan analisis:
+</p>
+
+```{r tabel-definisi-operasional, echo=FALSE, message=FALSE, warning=FALSE}
+# Membuat dataframe definisi variabel
+definisi_var <- data.frame(
+  "Nama Variabel" = c("is_late", "rental_rate", "replacement_cost", "length", "rating", "toko", "status_pelanggan"),
+  "Jenis Variabel" = c("Dependen (Respon)", "Independen (Prediktor)", "Independen (Prediktor)", "Independen (Prediktor)", "Independen (Prediktor)", "Independen (Prediktor)", "Independen (Prediktor)"),
+  "Skala Ukur / Tipe" = c("Nominal (Dikotomi)", "Rasio (Kontinu)", "Rasio (Kontinu)", "Rasio (Kontinu)", "Nominal (Polikotomus)", "Nominal (Dummy)", "Nominal (Dummy)"),
+  "Definisi Operasional / Keterangan" = c(
+    "Status keterlambatan pengembalian DVD. Bernilai 1 jika durasi aktual > jatah waktu sewa (Terlambat), dan 0 jika sebaliknya (Tepat Waktu).",
+    "Harga atau biaya sewa standar yang ditetapkan untuk setiap judul film (dalam satuan USD).",
+    "Biaya ganti rugi yang harus dibayar pelanggan jika DVD mengalami kerusakan atau hilang (dalam satuan USD).",
+    "Durasi tayang atau panjangnya durasi fisik dari sebuah judul film (dalam satuan menit).",
+    "Klasifikasi batasan usia penonton berdasarkan standar Motion Picture Association (G, PG, PG-13, R, NC-17).",
+    "Identifikasi lokasi gerai cabang tempat transaksi penyewaan DVD terjadi (Toko 1 atau Toko 2).",
+    "Status keaktifan akun milik pelanggan di dalam database sistem (0 = Inaktif, 1 = Aktif)."
+  ),
+  check.names = FALSE
+)
+
+# Menampilkan dataframe ke dalam bentuk tabel HTML yang rapi
+knitr::kable(
+  definisi_var, 
+  caption = "Matriks Definisi Operasional Variabel Penelitian",
+  align = c('l', 'l', 'l', 'l'))
+  
+```
+<h3>
+3.2 Preprocessing Data
+</h3>
+```{r Preprocessing, message=FALSE, warning=FALSE}
+# Mengambil (Extract) tabel-tabel yang dibutuhkan ke dalam R
+rental <- dbGetQuery(con, "SELECT * FROM rental")
+inventory <- dbGetQuery(con, "SELECT * FROM inventory")
+film <- dbGetQuery(con, "SELECT * FROM film")
+customer <- dbGetQuery(con, "SELECT * FROM customer")
+
+# Memutuskan koneksi (Praktik yang baik agar tidak memberatkan memori)
+dbDisconnect(con)
+
+# Proses Join Data (Kini ditambah tabel customer)
+data_bersih <- rental %>%
+  filter(!is.na(return_date)) %>%
+  inner_join(inventory, by = "inventory_id") %>%
+  inner_join(film, by = "film_id") %>%
+  inner_join(customer, by = "customer_id") %>% # Join ke tabel pelanggan
+  mutate(
+    tanggal_pinjam = as.Date(rental_date),
+    tanggal_kembali = as.Date(return_date),
+    durasi_aktual = as.numeric(tanggal_kembali - tanggal_pinjam),
+    hari_keterlambatan = durasi_aktual - rental_duration,
+    status_kembali = ifelse(hari_keterlambatan > 0, "Terlambat", "Tepat Waktu"),
+    
+    # Penyiapan Variabel untuk Model Regresi
+    is_late = ifelse(status_kembali == "Terlambat", 1, 0),
+    rating = as.factor(rating),
+    toko = as.factor(store_id.x),       # Karakteristik Toko (Toko 1 vs Toko 2)
+    status_pelanggan = as.factor(active) # Karakteristik Pelanggan (0 = Inaktif, 1 = Aktif)
+  )
+```
+<h3>
+3.3 Pemodelan Awal
+</h3>
+<p>
+Karena variabel rating, toko (store_id), dan status_pelanggan (active) diubah menjadi factor saat preprocessing, R secara otomatis menetapkan satu kategori sebagai baseline (pembanding) dan membuat koefisien $\beta$ untuk kategori sisanya. Pada persamaan di atas, kategori baseline yang tidak tertulis (karena masuk ke $\beta_0$) adalah rating_G, toko_1, dan status_pelanggan_Inaktif.
+</p>
+```{r pemodelanawal}
+# Pembentukan Model Awal (Gunakan 'data_bersih' di sini)
+model_penuh <- glm(is_late ~ rental_rate + replacement_cost + length + rating + toko + status_pelanggan, 
+                   data = data_bersih, 
+                   family = binomial(link = "logit"))
+```
+
+$$\begin{aligned}
+\log\left(\frac{p}{1-p}\right) = & \beta_0 + \beta_1(\text{rental\_rate}) + \beta_2(\text{replacement\_cost}) + \beta_3(\text{length}) \\
+& + \beta_4(\text{rating}_{\text{NC-17}}) + \beta_5(\text{rating}_{\text{PG}}) + \beta_6(\text{rating}_{\text{PG-13}}) + \beta_7(\text{rating}_{\text{R}}) \\
+& + \beta_8(\text{toko}_{\text{2}}) + \beta_9(\text{status\_pelanggan}_{\text{Aktif}})
+\end{aligned}$$
+
+<h3>
+3.4 Uji Asumsi Multikolinearitas
+</h3>
+<p>
+Dilakukan uji asumsi non-multikolinearitas pada model awal untuk memastikan tidak adanya korelasi linear yang kuat antar seluruh variabel prediktor yang diuji. Pengujian dilakukan menggunakan indikator Generalized Variance Inflation Factor (GVIF) mengingat adanya variabel kategorik (rating).
+</p>
+
+```{r uji-asumsi, message=FALSE, warning=FALSE}
+# Memanggil library car untuk uji VIF
+library(car)
+
+# Menghitung nilai VIF pada model terbaik hasil stepwise
+nilai_vif <- vif(model_penuh)
+knitr::kable(nilai_vif, caption = "Hasil Uji Asumsi Multikolinearitas (Nilai VIF)")
+```
+<p>
+Berdasarkan tabel hasil pengujian, seluruh variabel prediktor (rental_rate, replacement_cost, length, rating, toko, dan status_pelanggan) memiliki nilai GVIF yang sangat rendah, yaitu berada di rentang 1.00 hingga 1.02. Nilai kolom penyesuaian $\text{GVIF}^{1/(2 \times \text{Df})}$ untuk seluruh variabel juga mendekati angka 1, jauh di bawah batas kritis standar sebesar 2 (atau VIF < 5).
+
+Dapat disimpulkan bahwa tidak terdapat gejala multikolinearitas antar variabel independen di dalam model penuh. Hal ini menjamin bahwa estimasi parameter dan proses seleksi berjalan dengan objektif, serta model akhir yang terpilih nantinya bersifat stabil dan valid untuk diinterpretasikan.
+</p>
+
+<h3>
+3.5 Estimasi Model Regresi Logistik Terbaik
+</h3>
+Melakukan feature selection dengan Stepwise AIC
+```{r}
+# Feature Selection dengan Stepwise AIC
+model_terbaik <- step(model_penuh, direction = "both", trace = 0)
+
+# Mengekstrak semua variabel independen dari Model Penuh (Awal)
+# [-1] digunakan untuk mengabaikan variabel dependen (is_late)
+var_awal <- all.vars(formula(model_penuh))[-1]
+
+# Mengekstrak variabel yang tersisa di Model Terbaik (Akhir)
+var_akhir <- all.vars(formula(model_terbaik))[-1]
+
+# Mencari selisihnya (Variabel yang dibuang) menggunakan setdiff()
+var_dibuang <- setdiff(var_awal, var_akhir)
+
+# Menampilkan hasilnya dalam bentuk teks yang rapi
+cat("=== HASIL FEATURE SELECTION ===\n")
+cat("Variabel Awal yang Dimasukkan :", paste(var_awal, collapse = ", "), "\n")
+cat("Variabel yang Dipertahankan   :", paste(var_akhir, collapse = ", "), "\n")
+cat("Variabel yang Dibuang         :", paste(var_dibuang, collapse = ", "), "\n")
+
+# Menampilkan Hasil Akhir ke Tabel HTML
+summary_table <- as.data.frame(summary(model_terbaik)$coefficients)
+summary_table <- round(summary_table, 4)
+
+knitr::kable(summary_table, caption = "Hasil Estimasi Parameter Regresi Logistik Terbaik setelah Feature Selection")
+```
+
+<p>
+Berdasarkan proses seleksi fitur menggunakan metode Stepwise AIC, variabel status_pelanggan dan toko dieleminasi dari pemodelan. Dieliminasinya variabel status_pelanggan menunjukkan bahwa tidak terdapat perbedaan peluang yang signifikan antara pelanggan berstatus aktif maupun inaktif dalam hal kedisiplinan mengembalikan film. Hal ini mengindikasikan bahwa indikator administratif keanggotaan tidak memiliki daya prediktif terhadap perilaku operasional keterlambatan pelanggan di lapangan, sehingga variabel tersebut dihapus demi mempertahankan model yang parsimoni (sederhana namun memiliki performa maksimal dengan nilai AIC terkecil).
+
+Berdasarkan hasil pengujian *Stepwise Regression* berbasis AIC, diperoleh model regresi logistik terbaik sebagai berikut:
+</p>
+$$\begin{aligned}
+\log\left(\frac{\hat{p}}{1-\hat{p}}\right) = & -0.1271 + 0.0068(\text{replacement\_cost}) - 0.0011(\text{length}) \\
+& - 0.1553(\text{rating}_{\text{NC-17}}) - 0.0586(\text{rating}_{\text{PG}}) - 0.0609(\text{rating}_{\text{PG-13}}) + 0.0132(\text{rating}_{\text{R}})
+\end{aligned}$$
+<p>
+Persamaan di atas menunjukkan kontribusi matematis dari masing-masing variabel prediktor yang dipertahankan terhadap nilai *log-odds* keterlambatan pengembalian film dengan interpretasi sebagai berikut:
+<ul>
+<li>Variabel yang Berpengaruh Signifikan (p-value < 0.05)</li>
+  1. Biaya Ganti Rugi (replacement_cost)
+<p>
+  Koefisien (Estimate): $0.0068$ (Positif) | p-value: $0.0099$ Nilai p-value $< 0.05$
+  Koefisien bernilai positif mengindikasikan bahwa semakin mahal biaya ganti rugi suatu film, pelanggan justru semakin cenderung terlambat mengembalikannya. Secara bisnis, hal ini mungkin disebabkan karena pelanggan menyewa film-film bernilai tinggi (premium) dan cenderung menahannya lebih lama, atau mereka terlalu berhati-hati menyimpannya di rumah sehingga lupa untuk segera mengembalikannya ke toko.
+</p>
+  2. Durasi Film (length)
+<p>
+  Koefisien (Estimate): $-0.0011$ (Negatif) | p-value: $0.0074$
+ Koefisien bernilai negatif mengindikasikan bahwa semakin panjang durasi sebuah film, kemungkinan film tersebut dikembalikan terlambat semakin kecil. Pelanggan yang meminjam film berdurasi panjang tampaknya sudah mengalokasikan waktu khusus untuk segera menontonnya dan mengembalikannya tepat waktu.
+</p>
+  3. Kategori Usia Dewasa (ratingNC-17) 
+<p>
+ Koefisien (Estimate): $-0.1553$ (Negatif) | p-value: $0.0029$
+ Dengan mengasumsikan film rating G (General) sebagai kategori referensi (baseline), film dengan rating NC-17 (dewasa) memiliki koefisien negatif dan sangat signifikan. Artinya, pelanggan yang menyewa film dewasa (NC-17) memiliki kecenderungan keterlambatan yang jauh lebih rendah (lebih disiplin) dibandingkan pelanggan yang menyewa film kategori G (anak-anak/keluarga).
+</p>
+<li> Variabel yang Dipertahankan Namun Tidak Signifikan (p-value > 0.05)</li>
+<p>  
+  Pada variabel Kategori Usia (rating), kategori ratingPG ($p = 0.2637$), ratingPG-13 ($p = 0.2341$), dan ratingR ($p = 0.8010$) tetap dipertahankan oleh kriteria AIC untuk menjaga struktur model, meskipun nilai p-value-nya $> 0.05$. Hal ini berarti secara statistik, pelanggan yang meminjam film kategori PG, PG-13, maupun R tidak memiliki perbedaan tingkat kedisiplinan yang berarti jika dibandingkan dengan penyewa film kategori G.
+</p>
+```{r plot-probabilitas, message=FALSE, warning=FALSE}
+# 1. Menghitung probabilitas prediksi dari model terbaik
+data_bersih$prob_terlambat <- predict(model_terbaik, type = "response")
+
+# 2. Membuat plot tren probabilitas logistik
+ggplot(data_bersih, aes(x = replacement_cost, y = prob_terlambat)) +
+  # Menampilkan titik data aktual (terlambat/tepat waktu) dengan sedikit efek sebaran (jitter)
+  geom_point(aes(color = status_kembali), alpha = 0.15, position = position_jitter(height = 0.02)) +
+  # Menampilkan garis tren logistik
+  geom_smooth(color = "darkred", method = "loess", se = TRUE) +
+  labs(
+    title = "Tren Probabilitas Keterlambatan Berdasarkan Replacement Cost",
+    x = "Biaya Penggantian (Replacement Cost)",
+    y = "Probabilitas Terlambat P(Y=1)",
+    color = "Status Aktual"
+  ) +
+  theme_minimal()
+```
+<h3>
+3.6 Evaluasi Model Regresi Logistik Terbaik
+</h3>
+```{r plot-roc, message=FALSE, warning=FALSE}
+library(pROC)
+
+# Membuat objek kurva ROC
+kurva_roc <- roc(data_bersih$is_late, data_bersih$prob_terlambat)
+
+# Menampilkan grafik ROC dasar
+plot(kurva_roc, col = "blue", lwd = 3, 
+     main = paste("Kurva ROC Model (AUC =", round(auc(kurva_roc), 4), ")"))
+# Menambahkan garis diagonal referensi
+abline(a = 0, b = 1, lty = 2, col = "gray")
+```
+<p>
+  Berdasarkan pengujian evaluasi model menggunakan Kurva ROC, diperoleh nilai Area Under Curve (AUC) sebesar 0.5236. Nilai yang mendekati 0.5 ini menunjukkan bahwa model regresi logistik yang dibentuk memiliki kemampuan diskriminasi yang rendah dalam memprediksi status keterlambatan.
+
+Secara statistika dan bisnis, temuan ini sangat logis dan valid. Rendahnya nilai AUC membuktikan bahwa variabel karakteristik fisik film (seperti replacement_cost, length, dan rating) saja tidak cukup kuat untuk menjelaskan fenomena keterlambatan pelanggan. Keterlambatan pengembalian barang sewaan lebih banyak dipengaruhi oleh faktor laten (psikologis, situasional, dan demografis pelanggan) seperti tingkat kesibukan, cuaca, atau kelupaan, yang datanya tidak tersedia di dalam sistem.
+
+Oleh karena itu, direkomendasikan agar sistem informasi manajemen di masa depan mulai mengumpulkan variabel baru (seperti jarak tempuh pelanggan ke toko atau histori keterlambatan pelanggan sebelumnya) agar kualitas prediksi model dapat meningkat."
+</p>
+
+<h2>
+BAB 4: KESIMPULAN DAN SARAN
+</h2>
+
+<h3>
+4.1 Kesimpulan
+</h3>
+<p>
+Berdasarkan hasil analisis regresi logistik dan evaluasi model terhadap faktor-faktor yang memengaruhi keterlambatan pengembalian film pada database Sakila, dapat ditarik beberapa kesimpulan sebagai berikut:
+<ul>
+<li>Variabel yang Signifikan</li>
+Melalui seleksi fitur Stepwise AIC, variabel karakteristik toko dan status keaktifan pelanggan dieliminasi. Variabel yang secara statistik terbukti signifikan memengaruhi probabilitas keterlambatan pengembalian adalah biaya penggantian film (replacement_cost), durasi film (length), dan klasifikasi usia film (rating khususnya kategori NC-17).
+
+<li>Arah Pengaruh (Odds Ratio)</li>
+Kenaikan biaya ganti rugi (replacement_cost) berbanding lurus dengan kecenderungan pelanggan untuk terlambat. Film-film dengan nilai aset yang mahal justru lebih sering terlambat dikembalikan. Sebaliknya, pertambahan durasi film (length) dan label kategori penonton dewasa (NC-17) justru menurunkan probabilitas keterlambatan jika dibandingkan dengan film berdurasi pendek atau berating semua umur (G).
+
+<li>Evaluasi kinerja model</li> 
+Melalui Kurva ROC dihasilkan nilai Area Under Curve (AUC) yang relatif rendah (mendekati 0.5). Hal ini membuktikan bahwa atribut fisik sebuah film saja tidak cukup kuat untuk menjelaskan fenomena keterlambatan. Perilaku terlambat lebih didominasi oleh faktor laten manusia (seperti kelupaan, kesibukan, atau jarak) yang tidak tercatat dalam sistem.
+</ul>
+</p>
+
+<h3>
+4.2 Saran
+</h3>
+
+<p>
+Temuan analisis ini memberikan landasan evaluasi bagi perusahaan maupun penelitian lanjutan. Adapun saran yang dapat diberikan adalah:
+<ul>
+<li>Saran Tindakan Bisnis</li>
+Pihak manajemen Sakila disarankan untuk merancang fitur sistem pengingat otomatis (Automated Reminder System) berupa notifikasi email atau SMS pada H-1 sebelum tenggat waktu pengembalian. Mengingat sumber daya terbatas, sistem ini dapat difokuskan atau diprioritaskan hanya pada transaksi penyewaan film-film yang memiliki nilai replacement_cost tinggi untuk meminimalisasi risiko penahanan aset mahal oleh pelanggan.
+
+<li>Saran Pengembangan Sistem Informasi</li>
+Mengingat rendahnya nilai AUC, perancang database atau pengembang Sistem Informasi Manajemen di masa depan sangat disarankan untuk mulai mengumpulkan dan mengintegrasikan atribut data yang bersifat demografis dan behavioral. Penambahan variabel seperti jarak tempat tinggal pelanggan ke gerai toko, profesi/kesibukan pelanggan, hingga rekam jejak (histori) keterlambatan pelanggan di masa lalu diyakini akan secara drastis meningkatkan akurasi model prediktif algoritma Machine Learning perusahaan
+</ul>
+</p>
